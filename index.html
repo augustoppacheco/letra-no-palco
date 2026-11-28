@@ -87,6 +87,7 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--mu
 .song .ck{width:26px;height:26px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font:800 13px/1 var(--f-mono);color:#1a1206}
 .song.on .ck{background:var(--accent,#f6b545);border-color:transparent}
 .song.on{background:rgba(246,181,69,.08)}
+.pdfov{position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.6);display:grid;place-items:center;padding:16px}.pdfbox{background:var(--card,#1c1928);border:1px solid var(--line);border-radius:18px;padding:18px;width:min(360px,100%)}.pdfbox h3{margin:0 0 4px}.pdfbox a.btn{text-decoration:none}
 .selbar{position:sticky;top:8px;z-index:5;background:var(--card,#1c1928);border:1px solid var(--accent,#f6b545);border-radius:16px;padding:12px;margin:8px 0;box-shadow:0 8px 24px rgba(0,0,0,.35)}
 .song .t{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .song .a{color:var(--muted);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -982,26 +983,42 @@ function renderToday(){
 }
 $('#todayBar').onclick=e=>{ if(e.target.closest('[data-act=play]')) goLive(); };
 function goLive(meds){ openShow(meds); if(S.list.length && !S.listening && prefs.view!=='full'){ Promise.resolve().then(startListening).catch(()=>{}); } }
-function medPdf(m){
-  const w=window.open('','_blank'); if(!w){ toast('Libere pop-ups para gerar o PDF.'); return; }
-  const its=m.items.map(it=>({it,s:db.songs[it.id]})).filter(x=>x.s);
-  const list=its.map(({it,s},i)=>{ const k=effKey(s,it.t||0); return `<li><b>${esc(s.title)}</b>${s.artist?` <span class="a">— ${esc(s.artist)}</span>`:''}${k?` <span class="k">${keyLabel(k)}</span>`:''}</li>`; }).join('');
-  const songs=its.map(({it,s},i)=>{ const k=effKey(s,it.t||0); const r=s.text? songRows(s,it.t||0,true) : null;
-    const body=r&&r.rows.length? compactSong(r.rows,r.parts).map(({pt,keep})=>`<div class="pt${pt.chorus?' cho':''}"><div class="lb">${esc(pt.label)}</div>${keep.map(lineHtml).join('')}</div>`).join('') : '<p class="a">Sem letra no app.</p>';
-    return `<section><h2>${i+1}. ${esc(s.title)}${k?` <span class="k">${keyLabel(k)}</span>`:''}</h2>${s.artist?`<div class="a">${esc(s.artist)}</div>`:''}<div class="ly">${body}</div></section>`; }).join('');
+let jsPdfP=null;
+function loadJsPdf(){ if(window.jspdf) return Promise.resolve(); if(!jsPdfP) jsPdfP=new Promise((ok,no)=>{ const sc=document.createElement('script'); sc.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'; sc.onload=ok; sc.onerror=()=>{ jsPdfP=null; no(new Error('sem internet')); }; document.head.appendChild(sc); }); return jsPdfP; }
+function buildMedPdf(m){
+  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:'pt',format:'a4'}); const W=595, H=842, M=40;
+  const clean=t=>String(t).replace(/[↑]/g,'^').replace(/[“”]/g,'"').replace(/[‘’]/g,"'").replace(/[–—]/g,'-').replace(/[^\x00-\xFF]/g,'');
   const nm=m.name.replace(/\s*https?:\S+/g,'');
-  w.document.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(nm)}</title><style>
-  body{font:14px/1.4 Helvetica,Arial,sans-serif;margin:28px;color:#111}h1{font-size:24px;margin:0 0 2px}.d{color:#666;margin-bottom:14px}
-  ol{font-size:16px;padding-left:22px}li{margin:5px 0}.k{font:700 12px monospace;background:#fbe7c0;padding:2px 6px;border-radius:5px;margin-left:4px}.a{color:#666;font-size:13px}
-  section{break-before:page;page-break-before:always}h2{font-size:19px;margin:0 0 2px;border-bottom:2px solid #f6b545;padding-bottom:4px}
-  .ly{columns:2;column-gap:28px;margin-top:10px}.pt{break-inside:avoid;margin:0 0 10px}.lb{font:700 10px Helvetica;letter-spacing:.08em;text-transform:uppercase;color:#999;margin-bottom:2px}
-  .cho .fl{font-weight:700}.fc{font:700 12px monospace;color:#b46b00;white-space:pre}.x{font-size:11px;color:#b46b00;font-weight:700}
-  @media (max-width:600px){.ly{columns:1}}</style>
-  <h1>${esc(nm)}</h1><div class="d">${new Date().toLocaleDateString('pt-BR')} · ${its.length} música${its.length===1?'':'s'}</div><ol>${list}</ol>${songs}<script>onload=()=>setTimeout(()=>print(),300)<\/script>`);
-  w.document.close();
+  const its=m.items.map(it=>({it,s:db.songs[it.id]})).filter(x=>x.s);
+  let y=M+10; doc.setFont('helvetica','bold'); doc.setFontSize(22); doc.splitTextToSize(clean(nm),W-2*M).forEach(l=>{ doc.text(l,M,y); y+=26; });
+  doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.setTextColor(110); doc.text(clean(new Date().toLocaleDateString('pt-BR')+' - '+its.length+' música'+(its.length===1?'':'s')),M,y); y+=28; doc.setTextColor(0);
+  its.forEach(({it,s},i)=>{ const k=effKey(s,it.t||0); doc.setFont('helvetica','bold'); doc.setFontSize(15); const t=`${i+1}. ${clean(s.title)}`; doc.text(t,M,y);
+    if(k){ const x=M+doc.getTextWidth(t)+10; doc.setFillColor(251,231,192); doc.roundedRect(x-4,y-13,doc.getTextWidth(keyLabel(k))+12,18,4,4,'F'); doc.text(keyLabel(k),x+2,y); }
+    if(s.artist){ doc.setFont('helvetica','normal'); doc.setFontSize(10); doc.setTextColor(110); doc.text(clean(s.artist),M+18,y+14); doc.setTextColor(0); y+=14; } y+=26; if(y>H-M){ doc.addPage(); y=M+10; } });
+  its.forEach(({it,s},i)=>{ doc.addPage(); const k=effKey(s,it.t||0); let y=M+10;
+    doc.setFont('helvetica','bold'); doc.setFontSize(17); doc.text(`${i+1}. ${clean(s.title)}${k?'   Tom: '+keyLabel(k):''}`,M,y); y+=8; doc.setDrawColor(246,181,69); doc.setLineWidth(2); doc.line(M,y,W-M,y); y+=18;
+    const r=s.text? songRows(s,it.t||0,false) : null; if(!r||!r.rows.length){ doc.setFont('helvetica','normal'); doc.setFontSize(11); doc.text('Sem letra no app.',M,y); return; }
+    const blocks=compactSong(r.rows,r.parts); const colW=(W-2*M-24)/2; let col=0, top=y, fs=10.5, lh=13.5;
+    const fits=b=>{ let h=lh; b.keep.forEach(l=>{ h+=lh*doc.splitTextToSize(clean(l.r.ly),colW).length; }); return h+6; };
+    blocks.forEach(b=>{ const h=fits(b); if(y+h>H-M){ if(col===0){ col=1; y=top; } else { doc.addPage(); col=0; top=y=M; } } const x=M+col*(colW+24);
+      doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(150); doc.text(clean(b.pt.label).toUpperCase(),x,y); y+=lh-2; doc.setTextColor(0);
+      b.keep.forEach(l=>{ let txt=clean(l.r.ly); if(l.n>1) txt+=`  x${l.n}`; if(l.blk) txt+=`  (${l.blk} linhas x${l.bn})`; doc.setFont('helvetica', b.pt.chorus?'bold':'normal'); doc.setFontSize(fs);
+        doc.splitTextToSize(txt,colW).forEach(ln=>{ doc.text(ln,x,y); y+=lh; }); }); y+=6; }); });
+  return {blob:doc.output('blob'), name:(nm.replace(/[^\wÀ-ÿ -]+/g,'').trim().slice(0,60)||'medley')+'.pdf'};
+}
+async function medPdf(m){
+  try{ toast('Gerando PDF…'); await loadJsPdf(); }catch(e){ toast('Precisa de internet pra gerar o PDF na primeira vez.', 4000); return; }
+  let out; try{ out=buildMedPdf(m); }catch(e){ toast('Não consegui gerar o PDF: '+e.message, 5000); return; }
+  const file=new File([out.blob], out.name, {type:'application/pdf'}); const url=URL.createObjectURL(out.blob);
+  const ov=document.createElement('div'); ov.className='pdfov';
+  const canShare=!!(navigator.canShare && navigator.canShare({files:[file]}));
+  ov.innerHTML=`<div class="pdfbox"><h3>PDF pronto</h3><p class="muted small">${esc(out.name)}</p>${canShare?'<button class="btn primary" data-a="share" style="width:100%">📤 Enviar (WhatsApp, e-mail…)</button>':''}<a class="btn ${canShare?'':'primary'}" data-a="open" href="${url}" download="${esc(out.name)}" target="_blank" style="width:100%;margin-top:8px;box-sizing:border-box">📄 Abrir / salvar PDF</a><button class="btn ghost" data-a="close" style="width:100%;margin-top:8px">Fechar</button></div>`;
+  ov.onclick=e=>{ const a=e.target.closest('[data-a]')?.dataset.a; if(e.target===ov||a==='close'){ ov.remove(); setTimeout(()=>URL.revokeObjectURL(url),60000); }
+    if(a==='share'){ navigator.share({files:[file], title:out.name}).catch(()=>{}); } };
+  document.body.appendChild(ov);
 }
 function renderMed(){
-  renderToday();
+  renderToday(); loadJsPdf().catch(()=>{});
   const addOpts = '<option value="">+ adicionar música…</option>'+allSongs().map(s=>`<option value="${esc(s.id)}">${esc(s.title)}${s.key?' ('+keyLabel(s.key)+')':''}</option>`).join('');
   $('#medList').innerHTML = db.medleys.length? db.medleys.map((m,mi)=>{
     const mk=medKey(m);
@@ -1245,7 +1262,7 @@ for(const s of allSongs()){ const t=LYRICS[s.id]; if(t && (!s.text || s.textSrc=
 if(!db.fixShalom){ const m=db.medleys.find(x=>x.name==='John Dias - Lagoinha Salto: Ah Jesus + Me Ama + Lamparina'); if(m && !m.items.some(i=>i.id==='shalom|john dias') && db.songs['shalom|john dias']){ const k=m.items.findIndex(i=>i.id==='me ama|gabriela rocha'); m.items.splice(k<0?m.items.length:k,0,{id:'shalom|john dias',t:0}); } db.fixShalom=1; save(); }
 if((db.lyrV||0)<LYR_V){ for(const s of allSongs()){ const ref=lyrRef(s.title,s.artist); if((s.textSrc==='internet'||!s.text) && (ref? s.lyrRef!==ref[0] : ref===0 && s.textSrc==='internet')){ s.text=''; s.textSrc=''; s.noLyrics=false; s.lyrRef=null; } } db.lyrV=LYR_V; save(); }
 if(allSongs().some(s=>!hasLyrics(s) && !s.noLyrics)) queueFill(allSongs().filter(s=>!hasLyrics(s) && !s.noLyrics).map(s=>s.id));
-const APP_V='28/11 b';
+const APP_V='28/11 c';
 (function(){ const e=document.getElementById('appV'); if(e) e.textContent='v '+APP_V;
   fetch(location.pathname+'?nc='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{ const m=t.match(/const APP_V='([^']+)'/); if(m && m[1]!==APP_V){ let n=0; try{ n=+sessionStorage.getItem('lnpUpd')||0; sessionStorage.setItem('lnpUpd',n+1); }catch(_){} if(n<2) location.replace(location.pathname+'?v='+encodeURIComponent(m[1])+'-'+Date.now()); } }).catch(()=>{}); })();
 window.__app={setAllKey, queueFill, hasLyrics, db, S, prefs, autoMedleys, parseChart, keyParse, songRows, claude, fetchLyrics, openShow, goSong};
